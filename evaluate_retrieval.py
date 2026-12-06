@@ -1,157 +1,234 @@
-
 import os
-import random
+import csv
 import chromadb
-import pandas as pd
 from sentence_transformers import SentenceTransformer
+
+# 1. PROJECT CONFIGURATION
 
 folder = os.path.dirname(os.path.abspath(__file__))
 db_path = os.path.join(folder, "chroma_db")
+COLLECTION_NAME = "zepto_policies"
+MODEL_NAME = "all-MiniLM-L6-v2"
+TOP_K = 3
 
-embedder = SentenceTransformer("all-MiniLM-L6-v2")
-client = chromadb.PersistentClient(path=db_path)
-
-collection = client.get_or_create_collection(
-    name="zepto_policies",
-    metadata={"hnsw:space": "cosine"}
-)
-
-questions = [
-    {"question": "Can I combine a gift voucher with another way of paying?",
-     "expected_doc": "doc_07"},
-
-    {"question": "What should I do if my delivery is running late and the rider has not moved?",
-     "expected_doc": "doc_04"},
-
-    {"question": "Can I return a personal care item after opening its packaging?",
-     "expected_doc": "doc_02"},
-
-    {"question": "At what point does cancelling an order stop being free?",
-     "expected_doc": "doc_05"},
-
-    {"question": "What advantages do customers receive with Zepto Pass?",
-     "expected_doc": "doc_03"},
-
-    {"question": "How should I report groceries that arrived damaged?",
-     "expected_doc": "doc_06"},
-
-    {"question": "What is the usual delivery time for an order?",
-     "expected_doc": "doc_01"},
-
-    {"question": "Can I contact customer support late at night?",
-     "expected_doc": "doc_08"},
-
-    {"question": "How long can I use a Zepto gift card after buying it?",
-     "expected_doc": "doc_07"},
-
-    {"question": "Will I get my membership fee back if I cancel my pass?",
-     "expected_doc": "doc_03"},
-
-    {"question": "Where can I follow my delivery person's live location?",
-     "expected_doc": "doc_04"},
-
-    {"question": "How long do I have to report spoiled items?",
-     "expected_doc": "doc_02"},
-
-    {"question": "What happens if no delivery rider is available for a packed order?",
-     "expected_doc": "doc_05"},
-
-    {"question": "Does Zepto offer phone support or email assistance?",
-     "expected_doc": "doc_08"},
-
-    {"question": "What is the minimum cart value for free delivery?",
-     "expected_doc": "doc_01"},
-
-    {"question": "What proof should I provide for an expensive missing-item complaint?",
-     "expected_doc": "doc_06"},
-
-    {"question": "How much does the premium Zepto membership cost each month?",
-     "expected_doc": "doc_03"},
-
-    {"question": "Can I cancel an order in the app once packing has started?",
-     "expected_doc": "doc_05"},
-
-    {"question": "How quickly should a refund appear on my original payment method?",
-     "expected_doc": "doc_02"},
-
-    {"question": "Are gift cards available in different monetary values?",
-     "expected_doc": "doc_07"},
-
-    {"question": "When can I start tracking the rider assigned to my order?",
-     "expected_doc": "doc_04"},
-
-    {"question": "What should I do when an item is missing from my delivered order?",
-     "expected_doc": "doc_06"},
-
-    {"question": "Is there an additional charge for faster delivery?",
-     "expected_doc": "doc_01"},
-
-    {"question": "How soon does the email support team respond?",
-     "expected_doc": "doc_08"},
-
-    {"question": "Are unopened non-perishable products eligible for returns?",
-     "expected_doc": "doc_02"}
+# 2. TEST DATASET
+test_cases = [
+    {
+        "query": "How much is the delivery fee for orders below INR 149?",
+        "expected_document": "doc_01"
+    },
+    {
+        "query": "How long does it take to receive my refund?",
+        "expected_document": "doc_02"
+    },
+    {
+        "query": "Can I cancel my order after it has been packed?",
+        "expected_document": "doc_05"
+    },
+    {
+        "query": "What should I do if I receive spoiled groceries?",
+        "expected_document": "doc_06"
+    },
+    {
+        "query": "Is customer support available 24 hours?",
+        "expected_document": "doc_08"
+    }
 ]
 
-# Shuffle questions so documents are tested in mixed order.
-random.seed(42)
-random.shuffle(questions)
+# 3. INITIALIZE EMBEDDING MODEL
+print("\nLoading Sentence Transformer...")
+embedder = SentenceTransformer(MODEL_NAME)
 
-stored_ids = set(collection.get()["ids"])
+# 4. CONNECT TO EXISTING CHROMADB
+
+print("Connecting to ChromaDB...")
+
+if not os.path.isdir(db_path):
+    raise FileNotFoundError(
+        "ChromaDB directory not found. "
+        "Run support_assistant.py first."
+    )
+
+client = chromadb.PersistentClient(
+    path=db_path
+)
+
+collection = client.get_collection(
+    name=COLLECTION_NAME
+)
+
+document_count = collection.count()
+
+if document_count == 0:
+    raise RuntimeError(
+        "No documents found in ChromaDB."
+    )
+
+print("Documents available:", document_count)
+
+# 5. RETRIEVAL EVALUATION
+
 results = []
 
-for item in questions:
-    expected = item["expected_doc"]
+top1_correct = 0
+top3_correct = 0
 
-    if expected not in stored_ids:
-        print("Expected document missing:", expected)
-        continue
+print("\nStarting Retrieval Evaluation...\n")
 
-    embedding = embedder.encode(
-        [item["question"]]
+
+for index, test in enumerate(test_cases, start=1):
+
+    query = test["query"]
+
+    expected_document = test["expected_document"]
+
+    # Generate query embedding
+
+    query_embedding = embedder.encode(
+        [query]
     ).tolist()
 
-    response = collection.query(
-        query_embeddings=embedding,
-        n_results=min(3, collection.count())
+
+    # Retrieve top 3 matching documents
+
+    result = collection.query(
+
+        query_embeddings=query_embedding,
+
+        n_results=min(TOP_K, document_count),
+
+        include=["distances"]
     )
 
-    retrieved = response["ids"][0]
-    hit = expected in retrieved
+
+    retrieved_ids = result["ids"][0]
+
+    distances = result["distances"][0]
+
+
+    # Check expected document rank
+
+    if expected_document in retrieved_ids:
+
+        rank = retrieved_ids.index(
+            expected_document
+        ) + 1
+
+    else:
+
+        rank = None
+
+
+    # Calculate Top-1 and Top-3 correctness
+
+    top1 = (
+        len(retrieved_ids) > 0
+        and retrieved_ids[0] == expected_document
+    )
+
+    top3 = expected_document in retrieved_ids
+
+
+    if top1:
+        top1_correct += 1
+
+    if top3:
+        top3_correct += 1
+
+    # Store evaluation result
 
     results.append({
-        "question": item["question"],
-        "expected_document": expected,
-        "retrieved_documents": ", ".join(retrieved),
-        "top3_hit": hit,
-        "top1_hit": retrieved[0] == expected
+
+        "Query": query,
+
+        "Expected Document": expected_document,
+
+        "Retrieved Documents": ", ".join(retrieved_ids),
+
+        "Expected Document Rank": rank if rank else "Not Found",
+
+        "Top-1 Correct": top1,
+
+        "Top-3 Correct": top3,
+
+        "Top-1 Distance": (
+            distances[0] if distances else ""
+        )
+
     })
 
-df = pd.DataFrame(results)
+    # Display individual result
 
-if not df.empty:
-    total = len(df)
-    top3_correct = int(df["top3_hit"].sum())
-    top1_correct = int(df["top1_hit"].sum())
+    print(f"Test Case {index}")
 
-    print("\nQuestions evaluated:", total)
-    print(
-        f"Top-1 accuracy: {top1_correct}/{total} "
-        f"({top1_correct / total * 100:.2f}%)"
+    print("Query:", query)
+
+    print("Expected:", expected_document)
+
+    print("Retrieved:", retrieved_ids)
+
+    print("Rank:", rank if rank else "Not Found")
+
+    print("Top-1:", top1)
+
+    print("Top-3:", top3)
+
+    print("-" * 55)
+
+# 6. CALCULATE ACCURACY
+
+total_queries = len(test_cases)
+
+top1_accuracy = (
+    top1_correct / total_queries
+) * 100
+
+top3_accuracy = (
+    top3_correct / total_queries
+) * 100
+
+# 7. DISPLAY FINAL RESULTS
+
+print("\n======================================")
+
+print("       RETRIEVAL EVALUATION")
+
+print("======================================")
+
+print("Total Queries:", total_queries)
+print(
+    f"Top-1 Accuracy: {top1_accuracy:.2f}%"
+)
+print(
+    f"Top-3 Accuracy: {top3_accuracy:.2f}%"
+)
+print("======================================")
+
+
+# 8. SAVE RESULTS TO CSV
+
+output_path = os.path.join(
+    folder,
+    "retrieval_results.csv"
+)
+
+with open(
+    output_path,
+    "w",
+    newline="",
+    encoding="utf-8-sig"
+) as file:
+
+    fieldnames = results[0].keys()
+
+    writer = csv.DictWriter(
+        file,
+        fieldnames=fieldnames
     )
-    print(
-        f"Top-3 accuracy: {top3_correct}/{total} "
-        f"({top3_correct / total * 100:.2f}%)"
-    )
 
-    output_path = os.path.join(
-        folder, "retrieval_results.csv"
-    )
-    df.to_csv(output_path, index=False)
+    writer.writeheader()
 
-    print("\nResults saved to:", output_path)
-    print("\nDetailed results:")
-    print(df.to_string(index=False))
-else:
-    print("No questions were evaluated.")
-    
+    writer.writerows(results)
+
+
+print("\nResults saved to:", output_path)

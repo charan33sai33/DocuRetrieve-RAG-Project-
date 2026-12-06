@@ -1,5 +1,5 @@
 langgraph
-pydantic
+pydantic>=2
 sentence-transformers
 chromadb
 ollama
