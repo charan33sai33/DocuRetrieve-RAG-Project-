@@ -1,6 +1,6 @@
+chromadb
+sentence-transformers
 langgraph
 pydantic>=2
-sentence-transformers
-chromadb
 ollama
 pandas
