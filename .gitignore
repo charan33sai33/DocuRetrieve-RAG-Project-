@@ -1,6 +1,8 @@
+@"
 venv/
 .venv/
 chroma_db/
 .env
 __pycache__/
 *.pyc
+"@ | Set-Content .gitignore
